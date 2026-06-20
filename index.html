@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Space Survival</title>
+
+<style>
+body, canvas{
+margin:0;
+overflow:hidden;
+background:linear-gradient(#000,#001a33);
+font-family:Arial;
+touch-action:none;
+}
+
+.star{
+position:absolute;
+width:2px;
+height:2px;
+background:#fff;
+border-radius:50%;
+animation:fall linear infinite;
+}
+
+@keyframes fall{
+from{transform:translateY(-10vh);}
+to{transform:translateY(110vh);}
+}
+
+canvas{
+display:block;
+}
+
+#hud{
+position:fixed;
+top:10px;
+left:10px;
+color:#0ff;
+font-size:16px;
+text-shadow:0 0 5px #0ff;
+}
+
+#gameOverScreen{
+position:fixed;
+top:0;
+left:0;
+width:100%;
+height:100%;
+display:none;
+justify-content:center;
+align-items:center;
+background:rgba(0,0,0,0.85);
+}
+
+#gameOverBox{
+background:rgba(0,20,40,0.95);
+padding:30px;
+border-radius:20px;
+text-align:center;
+color:white;
+box-shadow:0 0 20px cyan;
+}
+
+#gameOverBox button{
+padding:10px 20px;
+border:none;
+border-radius:10px;
+background:cyan;
+font-size:16px;
+cursor:pointer;
+}
+</style>
+</head>
+
+<body>
+
+<div id="hud"></div>
+
+<div id="gameOverScreen">
+  <div id="gameOverBox">
+    <h1>GAME OVER</h1>
+    <p id="finalScore"></p>
+    <button onclick="restartGame()">Recomeçar</button>
+  </div>
+</div>
+
+<canvas id="game"></canvas>
+
+<script>
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+
+canvas.width = innerWidth;
+canvas.height = innerHeight;
+
+let meteors = [];
+let bullets = [];
+
+let player = {
+x: canvas.width/2,
+y: canvas.height-120,
+lives: 3
+};
+
+let score = 0;
+let level = 1;
+let trophies = 0;
+let gameWon = false;
+
+let meteorTimer = 0;
+let shootTimer = 0;
+
+let gameRunning = true;
+let gameLoop;
+
+/* estrelas */
+for(let i=0;i<100;i++){
+let s = document.createElement("div");
+s.className="star";
+s.style.left=Math.random()*innerWidth+"px";
+s.style.animationDuration=(Math.random()*5+3)+"s";
+document.body.appendChild(s);
+}
+
+/* CONTROLE */
+let dragging = false;
+
+canvas.addEventListener("touchstart",(e)=>{
+e.preventDefault();
+let t = e.touches[0];
+
+if(Math.abs(t.clientX - player.x) < 60 && Math.abs(t.clientY - player.y) < 80){
+dragging = true;
+}
+},{passive:false});
+
+canvas.addEventListener("touchmove",(e)=>{
+e.preventDefault();
+if(!dragging) return;
+
+player.x = e.touches[0].clientX;
+},{passive:false});
+
+canvas.addEventListener("touchend",()=>{
+dragging = false;
+});
+
+/* tiro */
+function shoot(){
+bullets.push({x:player.x,y:player.y-20});
+}
+
+/* meteoro */
+function spawnMeteor(){
+meteors.push({
+x:Math.random()*canvas.width,
+y:-30,
+r:18 + Math.random()*25,
+speed: 2 + Math.random()*3 + level * 0.2,
+vx:(Math.random()-0.5)*1.5,
+rot:Math.random()*360,
+spin:(Math.random()-0.5)*0.15
+});
+}
+
+/* nave */
+function drawShip(x,y){
+ctx.fillStyle="#0ff";
+ctx.beginPath();
+ctx.moveTo(x, y-25);
+ctx.lineTo(x-15, y+20);
+ctx.lineTo(x, y+10);
+ctx.lineTo(x+15, y+20);
+ctx.closePath();
+ctx.fill();
+
+ctx.beginPath();
+ctx.moveTo(x-15,y+10);
+ctx.lineTo(x-30,y+25);
+ctx.lineTo(x-10,y+20);
+ctx.fill();
+
+ctx.beginPath();
+ctx.moveTo(x+15,y+10);
+ctx.lineTo(x+30,y+25);
+ctx.lineTo(x+10,y+20);
+ctx.fill();
+
+ctx.fillStyle="orange";
+ctx.beginPath();
+ctx.moveTo(x-6,y+20);
+ctx.lineTo(x,y+35+Math.random()*6);
+ctx.lineTo(x+6,y+20);
+ctx.fill();
+}
+
+/* meteoro */
+function drawMeteor(m){
+ctx.save();
+ctx.translate(m.x,m.y);
+ctx.rotate(m.rot);
+
+let g = ctx.createRadialGradient(0,0,5,0,0,m.r);
+g.addColorStop(0,"#c07a3a");
+g.addColorStop(0.4,"#7a3f1d");
+g.addColorStop(1,"#1a0d06");
+
+ctx.fillStyle=g;
+
+ctx.beginPath();
+ctx.moveTo(-m.r*0.6,-m.r*0.2);
+ctx.lineTo(-m.r*0.2,-m.r*0.8);
+ctx.lineTo(m.r*0.5,-m.r*0.4);
+ctx.lineTo(m.r*0.7,0);
+ctx.lineTo(m.r*0.4,m.r*0.6);
+ctx.lineTo(-m.r*0.5,m.r*0.5);
+ctx.closePath();
+ctx.fill();
+
+ctx.restore();
+}
+
+function dist(a,b){
+return Math.hypot(a.x-b.x,a.y-b.y);
+}
+
+/* GAME OVER */
+function endGame(){
+gameRunning = false;
+cancelAnimationFrame(gameLoop);
+
+document.getElementById("gameOverScreen").style.display="flex";
+document.getElementById("finalScore").innerText =
+"Score final: " + Math.floor(score);
+}
+
+/* LOOP */
+function update(){
+if(!gameRunning) return;
+
+ctx.clearRect(0,0,canvas.width,canvas.height);
+
+/* SCORE */
+score += 0.03;
+
+/* LEVEL (100 pontos = 1 nível) */
+level = Math.floor(score / 100) + 1;
+
+if(level > 1000){
+level = 1000;
+}
+
+/* METEOROS */
+meteorTimer++;
+if(meteorTimer>25){
+spawnMeteor();
+meteorTimer=0;
+}
+
+/* TIRO */
+shootTimer++;
+if(shootTimer>16){
+shoot();
+shootTimer=0;
+}
+
+/* NAVE */
+drawShip(player.x,player.y);
+
+/* BALAS */
+for(let i=bullets.length-1;i>=0;i--){
+let b = bullets[i];
+b.y -= 10;
+
+ctx.fillStyle="#fff";
+ctx.fillRect(b.x,b.y,3,10);
+
+for(let j=meteors.length-1;j>=0;j--){
+if(dist(b,meteors[j])<meteors[j].r){
+meteors.splice(j,1);
+bullets.splice(i,1);
+score += 5;
+break;
+}
+}
+}
+
+/* METEOROS */
+for(let i=meteors.length-1;i>=0;i--){
+let m = meteors[i];
+
+m.y += m.speed;
+m.x += m.vx;
+m.rot += m.spin;
+
+drawMeteor(m);
+
+if(dist(m,player)<30){
+meteors.splice(i,1);
+player.lives--;
+
+if(player.lives<=0){
+endGame();
+return;
+}
+}
+}
+
+/* HUD */
+document.getElementById("hud").innerHTML=
+"Score: "+Math.floor(score)+
+" | Vidas: "+player.lives+
+" | Level: "+level;
+
+/* VITÓRIA */
+if(level >= 1000 && !gameWon){
+gameWon = true;
+trophies = 1000;
+
+setTimeout(()=>{
+alert("🔥 VOCÊ CHEGOU AO NÍVEL 1000 E GANHOU 1000 TROFÉUS 🏆");
+endGame();
+},500);
+}
+
+gameLoop = requestAnimationFrame(update);
+}
+
+update();
+
+/* RESTART */
+function restartGame(){
+meteors = [];
+bullets = [];
+
+player.x = canvas.width/2;
+player.y = canvas.height-120;
+player.lives = 3;
+
+score = 0;
+level = 1;
+trophies = 0;
+gameWon = false;
+
+meteorTimer = 0;
+shootTimer = 0;
+
+gameRunning = true;
+
+document.getElementById("gameOverScreen").style.display="none";
+
+gameLoop = requestAnimationFrame(update);
+}
+</script>
+
+</body>
+</html>
